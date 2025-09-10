@@ -184,17 +184,17 @@
 (define-public (complete-rental (token-id uint) (return-condition uint))
   (let
     (
-      (token-metadata (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
+      (token-data (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
       (current-time (unwrap! (get-block-info? time (- block-height u1)) ERR-INVALID-TOKEN-METADATA))
     )
     (begin
       ;; Verify authorization (only renter or owner can complete)
-      (asserts! (or (is-eq tx-sender (get renter token-metadata)) (is-eq tx-sender (get owner token-metadata))) ERR-UNAUTHORIZED)
+      (asserts! (or (is-eq tx-sender (get renter token-data)) (is-eq tx-sender (get owner token-data))) ERR-UNAUTHORIZED)
       
       ;; Update token metadata with completion
       (map-set token-metadata
         {token-id: token-id}
-        (merge token-metadata {
+        (merge token-data {
           status: STATUS-COMPLETED,
           condition-at-end: (some return-condition)
         })
@@ -206,21 +206,21 @@
         {
           locked: false,
           transferable-after: current-time,
-          authorized-transferees: (list (get renter token-metadata) (get owner token-metadata))
+          authorized-transferees: (list (get renter token-data) (get owner token-data))
         }
       )
       
       ;; Clear active rental from instrument
       (let
-        ((agreement (unwrap! (map-get? rental-agreements {instrument-id: (get instrument-id token-metadata)}) ERR-INVALID-INSTRUMENT)))
+        ((agreement (unwrap! (map-get? rental-agreements {instrument-id: (get instrument-id token-data)}) ERR-INVALID-INSTRUMENT)))
         (map-set rental-agreements
-          {instrument-id: (get instrument-id token-metadata)}
+          {instrument-id: (get instrument-id token-data)}
           (merge agreement {active-token-id: none})
         )
       )
       
       ;; Update user statistics
-      (update-user-stats (get renter token-metadata) u1 u0)
+      (update-user-stats (get renter token-data) u1 u0)
       
       (ok true)
     )
@@ -266,7 +266,7 @@
 (define-public (burn-token (token-id uint))
   (let
     (
-      (token-metadata (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
+      (token-data (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
       (token-owner (unwrap! (nft-get-owner? rental-nft token-id) ERR-TOKEN-NOT-FOUND))
     )
     (begin
@@ -274,8 +274,8 @@
       (asserts! (is-eq tx-sender token-owner) ERR-UNAUTHORIZED)
       
       ;; Only allow burning completed or cancelled rentals
-      (asserts! (or (is-eq (get status token-metadata) STATUS-COMPLETED) 
-                   (is-eq (get status token-metadata) STATUS-CANCELLED)) ERR-BURN-NOT-ALLOWED)
+      (asserts! (or (is-eq (get status token-data) STATUS-COMPLETED) 
+                   (is-eq (get status token-data) STATUS-CANCELLED)) ERR-BURN-NOT-ALLOWED)
       
       ;; Burn the token
       (try! (nft-burn? rental-nft token-id token-owner))
@@ -297,11 +297,11 @@
 (define-public (set-token-uri (token-id uint) (uri (string-utf8 256)))
   (let
     (
-      (token-metadata (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
+      (token-data (unwrap! (map-get? token-metadata {token-id: token-id}) ERR-TOKEN-NOT-FOUND))
     )
     (begin
       ;; Only owner or renter can set URI
-      (asserts! (or (is-eq tx-sender (get owner token-metadata)) (is-eq tx-sender (get renter token-metadata))) ERR-UNAUTHORIZED)
+      (asserts! (or (is-eq tx-sender (get owner token-data)) (is-eq tx-sender (get renter token-data))) ERR-UNAUTHORIZED)
       
       (map-set token-uris {token-id: token-id} {uri: uri})
       (ok true)
@@ -355,9 +355,12 @@
 (define-read-only (is-rental-active (token-id uint))
   (match (map-get? token-metadata {token-id: token-id})
     metadata
-    (and 
-      (is-eq (get status metadata) STATUS-ACTIVE)
-      (< (unwrap! (get-block-info? time (- block-height u1)) u0) (get rental-end metadata))
+    (let
+      ((current-time (default-to u0 (get-block-info? time (- block-height u1)))))
+      (and 
+        (is-eq (get status metadata) STATUS-ACTIVE)
+        (< current-time (get rental-end metadata))
+      )
     )
     false
   )
@@ -429,8 +432,9 @@
       (base-score u50)
       (rental-bonus (* completed-rentals u2))
       (spending-bonus (/ total-spent u1000000)) ;; Bonus for every 1 STX spent
+      (bonus-total (+ rental-bonus spending-bonus))
     )
-    (+ base-score (min (+ rental-bonus spending-bonus) u50)) ;; Max score of 100
+    (+ base-score (if (> bonus-total u50) u50 bonus-total)) ;; Max score of 100
   )
 )
 

@@ -354,18 +354,21 @@
 (define-private (update-instrument-condition (instrument-id (string-ascii 50)) (new-condition uint))
   (match (map-get? instruments {instrument-id: instrument-id})
     instrument
-    (begin
-      (map-set instruments
-        {instrument-id: instrument-id}
-        (merge instrument {
-          condition-score: new-condition,
-          last-inspection: (unwrap! (get-block-info? time (- block-height u1)) u0),
-          maintenance-history: (+ (get maintenance-history instrument) u1)
-        })
+    (let
+      ((current-time (unwrap! (get-block-info? time (- block-height u1)) u0)))
+      (begin
+        (map-set instruments
+          {instrument-id: instrument-id}
+          (merge instrument {
+            condition-score: new-condition,
+            last-inspection: current-time,
+            maintenance-history: (+ (get maintenance-history instrument) u1)
+          })
+        )
+        u1
       )
-      true
     )
-    false
+    u0
   )
 )
 
